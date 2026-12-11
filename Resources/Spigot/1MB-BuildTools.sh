@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 
 # @Filename: 1MB-BuildTools.sh
-# @Version: 2.18.2, build 111
-# @Release: June 17th, 2026
-# @Description: Helps us make a Minecraft Spigot 26.2 server.
+# @Version: 2.18.3, build 112
+# @Release: December 11th, 2026
+# @Description: Builds the latest stable Spigot server or a selected revision.
 # @Contact: I am @floris on Twitter, and mrfloris in MineCraft.
 # @Discord: @mrfloris on https://discord.gg/floris
 # @Install: chmod +x 1MB-BuildTools.sh
-# @Syntax: ./1MB-BuildTools.sh
+# @Syntax: ./1MB-BuildTools.sh [--rev REVISION] [--automatic]
 # @URL: Latest source, wiki, & support: https://scripts.1moreblock.com/
 
 # @News: > ⚠️ **Deprecated** – This script is no longer actively maintained as I've fully switched to PaperMC for which I also have an Update script.
@@ -19,14 +19,8 @@
 #
 ###
 
-_minecraftVersion="26.2"
-# Which version are we running?
-
-_minJavaVersion=25
-# use 25 for java 25.0.2 which can be used with Minecraft 1.21.11 and some lower versions
-
 _jarBuildtools="BuildTools.jar"
-# https://hub.spigotmc.org/jenkins/job/BuildTools/
+# https://github.com/SpigotMC/BuildTools/releases
 
 _javaMemory=""
 # "" = uses the default
@@ -43,12 +37,6 @@ _javaMemory=""
 
 # What to call the cache-file (default: cache.txt)
 _cacheFile="cachespigot.txt"
-
-# What to call the output jar file
-_jarSpigot="spigot-$_minecraftVersion.jar"
-# 1MB-start.sh defaults to, for example: spigot-26.1.x.jar
-_jarSpigotBackup="spigot-$_minecraftVersion._jar"
-# And the backup file we create
 
 _javaBin=""
 # Leave empty for auto-discovery of java path, and 
@@ -68,13 +56,9 @@ _javaParams="-Dfile.encoding=UTF-8 -Dapple.awt.UIElement=true"
 # -Dhttps.protocols=TLSv1 (Temporary fix for older discordsrv, you can ignore this one probably)
 # --compile craftbukkit (In case you have a reason to build craftbukkit)
 
-# https://hub.spigotmc.org/stash/projects/SPIGOT/repos/builddata/raw/info.json
-# https://hub.spigotmc.org/versions/ => latest.json
-_urlBase="https://hub.spigotmc.org"
-_jsonMcUrl="$_urlBase/stash/projects/SPIGOT/repos/builddata/raw/info.json"
-_jsonSpUrl="$_urlBase/versions/$_minecraftVersion.json"
-_jsonBtUrl="$_urlBase/jenkins/job/BuildTools/lastSuccessfulBuild/buildNumber"
-_jarBtUrl="$_urlBase/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/$_jarBuildtools"
+_spigotVersionsUrl="https://hub.spigotmc.org/versions"
+_jsonBtUrl="https://api.github.com/repos/SpigotMC/BuildTools/releases/latest"
+_buildToolsReleases="https://github.com/SpigotMC/BuildTools/releases"
 
 _debug=true
 # Debug mode off or on? Default: true (means it spits out progress)
@@ -87,27 +71,205 @@ _debug=true
 
 # some code to help us
 
+function usage {
+    cat <<'EOF'
+Usage: ./1MB-BuildTools.sh [--rev REVISION] [--automatic]
+       ./1MB-BuildTools.sh --versions
+       ./1MB-BuildTools.sh --reset
+  --rev REVISION   Build a published Minecraft revision, such as 26.4.
+                   The default is latest, Spigot's stable alias.
+  --automatic      Accept a verified newer offer for an explicit revision.
+  --versions       Report the stable and newest published revisions, then exit.
+  --reset          Remove BuildTools/ and the cache files. Keep installed JARs and backups.
+  -h, --help       Show this help.
+EOF
+}
+
+_revision=latest
+_automatic=false
+_versionsOnly=false
+_reset=false
+_optionCount=$#
+_revisionPattern='^[0-9]+([.][0-9]+)+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$'
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    --rev)
+        if [ "$#" -lt 2 ]; then
+            printf '%s\n' '--rev requires a revision.' >&2
+            exit 2
+        fi
+        _revision="$2"
+        shift
+        ;;
+    --rev=*)
+        _revision="${1#--rev=}"
+        ;;
+    --automatic)
+        _automatic=true
+        ;;
+    --versions)
+        _versionsOnly=true
+        ;;
+    --reset)
+        if [ "$_optionCount" -ne 1 ]; then
+            printf '%s\n' 'Run --reset by itself.' >&2
+            exit 2
+        fi
+        _reset=true
+        ;;
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    *)
+        printf 'Unknown option %s\n' "$1" >&2
+        usage >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
+if [[ $_revision != latest && ! $_revision =~ $_revisionPattern ]]; then
+    printf 'Invalid revision %s. Use latest or a version such as 26.4.\n' "$_revision" >&2
+    exit 2
+fi
+
+function script_directory {
+    local source="${BASH_SOURCE[0]}" target
+    if [ -n "$_dirScript" ]; then
+        (cd -P -- "$_dirScript" && pwd -P)
+        return
+    fi
+    while [ -h "$source" ]; do
+        target=$(readlink "$source") || return 1
+        if [[ $target == /* ]]; then
+            source="$target"
+        else
+            source="$(dirname "$source")/$target"
+        fi
+    done
+    (cd -P -- "$(dirname "$source")" && pwd -P)
+}
+
+if [ "$_reset" = true ]; then
+    if ! _dirBase=$(script_directory) || [ -z "$_dirBase" ] || [ "$_dirBase" = / ]; then
+        printf '%s\n' 'Could not resolve a build directory for --reset.' >&2
+        exit 1
+    fi
+    if ! rm -rf -- "$_dirBase/BuildTools" ||
+        ! rm -f -- "$_dirBase/$_cacheFile" "$_dirBase/$_cacheFile.tmp"; then
+        exit 1
+    fi
+    printf 'Reset BuildTools and the cache in %s.\n' "$_dirBase"
+    exit 0
+fi
+
+if ! command -v perl >/dev/null; then
+    printf '%s\n' 'Perl is required to read Spigot metadata.' >&2
+    exit 1
+fi
+
+if command -v curl >/dev/null; then
+    _jsonGet="curl -f -L -sS"
+    _jarDownload="curl -f -L -sS -o"
+    if [ "$_verboseOutput" = true ]; then
+        _jsonGet="curl -f -L"
+        _jarDownload="curl -f -L -o"
+    fi
+elif command -v wget >/dev/null; then
+    _jsonGet="wget -q -O -"
+    _jarDownload="wget -q -O"
+    if [ "$_verboseOutput" = true ]; then
+        _jsonGet="wget -O -"
+        _jarDownload="wget -O"
+    fi
+else
+    printf '%s\n' 'Install curl or wget to read Spigot metadata.' >&2
+    exit 1
+fi
+
+function spigot_revision_info {
+    local manifest
+    manifest=$($_jsonGet "$_spigotVersionsUrl/$1.json") || return 1
+    printf '%s' "$manifest" | perl -MJSON::PP -0777 -e '
+        my $data = <STDIN> // "";
+        my $info = eval { decode_json($data) };
+        exit 1 unless ref($info) eq "HASH" && ($info->{name} // "") =~ /\A[0-9]+(?:\.[0-9]+)*[a-z]*\z/;
+        # BuildTools defaults legacy manifests to Java 7 through 8.
+        my $range = $info->{javaVersions} // [51, 52];
+        exit 1 unless ref($range) eq "ARRAY" && @$range == 2 &&
+            $range->[0] =~ /\A[0-9]+\z/ && $range->[1] =~ /\A[0-9]+\z/ &&
+            $range->[0] >= 51 && $range->[0] <= $range->[1];
+        printf "%s %d %d\n", $info->{name}, $range->[0] - 44, $range->[1] - 44;
+    '
+}
+
+function published_revisions {
+    local versionIndex
+    versionIndex=$($_jsonGet "$_spigotVersionsUrl/") || return 1
+    printf '%s\n' "$versionIndex" |
+        perl -nE 'say $1 while m{href="([0-9]+(?:\.[0-9]+)+)\.json"}g' |
+        LC_ALL=C sort -Vru
+}
+
+function report_versions {
+    local stableInfo stableBuild stableRevision revisions revision info build newestRevision newestBuild
+    local stableColor="" newestColor="" resetColor=""
+    if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
+        stableColor=$'\033[1;97m'
+        newestColor=$'\033[1;96m'
+        resetColor=$'\033[0m'
+    fi
+
+    stableInfo=$(spigot_revision_info latest) || stableInfo=""
+    stableBuild="${stableInfo%% *}"
+
+    if revisions=$(published_revisions); then
+        while IFS= read -r revision; do
+            [ -n "$revision" ] || continue
+            info=$(spigot_revision_info "$revision") || continue
+            build="${info%% *}"
+            if [ -z "$newestRevision" ]; then
+                newestRevision="$revision"
+                newestBuild="$build"
+            fi
+            if [ "$build" = "$stableBuild" ]; then
+                stableRevision="$revision"
+                break
+            fi
+            [ -n "$stableBuild" ] || break
+        done <<< "$revisions"
+    fi
+
+    if [ -n "$stableBuild" ]; then
+        printf 'Latest stable (--rev latest): %sbuild %s\n' "${stableRevision:+$stableColor$stableRevision$resetColor, }" "$stableBuild"
+    else
+        printf 'Could not verify --rev latest at %s/latest.json.\n' "$_spigotVersionsUrl" >&2
+    fi
+    if [ -n "$newestRevision" ]; then
+        printf 'Newest published (--rev %s%s%s): build %s\n' "$newestColor" "$newestRevision" "$resetColor" "$newestBuild"
+    else
+        printf 'Could not verify the newest published revision at %s/.\n' "$_spigotVersionsUrl" >&2
+    fi
+    [ -n "$stableBuild" ] && [ -n "$newestRevision" ]
+}
+
+if [ "$_versionsOnly" = true ]; then
+    report_versions
+    exit $?
+fi
+
 # theme
 B="\\033[1m"; Y="\\033[33m"; C="\\033[36m"; X="\\033[91m"; R="\\033[0m"
 
-if [ -z "$_dirScript" ]; then
-    _shellSource="${BASH_SOURCE[0]}"
-    while [ -h "$_shellSource" ]; do
-        _shellTarget="$(readlink "$_shellSource")"
-        if [[ $_shellTarget == /* ]]; then
-            _shellSource="$_shellTarget"
-        else
-            _dirBase="$( dirname "$_shellSource" )"
-            _shellSource="$_dirBase/$_shellTarget"
-        fi
-    done
-    _dirBase="$( cd -P "$( dirname "$_shellSource" )" && pwd )"
-else
-    _dirBase="$_dirScript"
+if ! _dirBase=$(script_directory) || [ -z "$_dirBase" ]; then
+    printf '%s\n' 'Could not resolve the build directory.' >&2
+    exit 1
 fi
 
 _cacheFile="$_dirBase/$_cacheFile"
 _dirBuildtools="$_dirBase/BuildTools/"
+_jarBuildtoolsPath="${_dirBuildtools}$_jarBuildtools"
 
 ### FUNCTIONS
 
@@ -134,7 +296,7 @@ function _output {
         echo -e "\\n$B$Y$_prefix$C $_args $R" >&2
         cache true "$_prefix $_args"
         rm -f "$_cacheFile.tmp" # Clean up; removing temp _cacheFile.
-        exit 1
+        exit 0
     ;;
     debug)
         _args="${*:2}"; _prefix="(Debug)";
@@ -165,19 +327,15 @@ function cache {
 
 ### CACHE LEGEND / HANDLER
 #
-# line 1 : Minecraft version (example: 26.1)
-# line 2 : Spigot nightly build version (example: 4605)
-# line 3 : BuildTools build version (example: 198)
+# line 1 : Minecraft version of the last successful Spigot build (example: 26.4)
+# line 2 : Spigot build number (example: 4672)
+# line 3 : Installed BuildTools build number (example: 203)
 # line 4 : Shell script last-run state (example: true|false)
 # line 5 : Shell script state message (example: Build successful)
 #
 # At any time the cache txt file can be renamed,
 # or deleted. If it's not found it will create one.
-# The 'default' values are for Spigot 26.1.x,
-# but you can change this obviously.
-# The other values are 'old' on purpose, so when you
-# delete the cache txt file, it also forces a rebuild,
-# of both buildtools and spigot jar files.
+# A fresh cache uses build numbers of 0 to force a download and build.
 #
 ###
 
@@ -187,8 +345,8 @@ if [ -f "$_cacheFile" ]; then
     _output debug 1 "cat $_cacheFile"
 else
     # failure // File was never made, or manually deleted. Let's create a new one.
-cat <<- EOF > $_cacheFile
-$_minecraftVersion
+cat <<- EOF > "$_cacheFile"
+unknown
 0
 0
 true
@@ -199,38 +357,9 @@ EOF
 fi
 
 # At this point we have an old or a new cache file, adding them to variables
-_cacheMcBuild=$(sed '1q;d' $_cacheFile) #line1
-_cacheSpBuild=$(sed '2q;d' $_cacheFile) #line2
-_cacheBtBuild=$(sed '3q;d' $_cacheFile) #line3
-_cacheShState=$(sed '4q;d' $_cacheFile) #line4
-_cacheShStMsg=$(sed '5q;d' $_cacheFile) #line5
-
-# 'better comparing' fix to replace: function version_gt() { test "$(printf '%s\n' "$@"|sort -V|head -n 1)" -ge "$1"; }
-function version_gt() {
-    local result="$1"
-    local value="$2"
-
-    # When the versions (strings) has fewer components we need to properly split the version strings into arrays
-    IFS='.' read -ra result_parts <<< "$result"
-    IFS='.' read -ra value_parts <<< "$value"
-
-    # So we can then compare each part of the version (using 0 for missing parts).
-    for ((i = 0; i < ${#value_parts[@]}; i++)); do
-        result_part="${result_parts[i]:-0}"
-        value_part="${value_parts[i]}"
-        
-        if [[ "$result_part" -gt "$value_part" ]]; then
-            # true
-            return 0
-        elif [[ "$result_part" -lt "$value_part" ]]; then
-            # false
-            return 1
-        fi
-    done
-
-    # return true when they're equal or have fewer components.
-    return 0
-}
+_cacheMcBuild=$(sed '1q;d' "$_cacheFile")
+_cacheSpBuild=$(sed '2q;d' "$_cacheFile")
+_cacheBtBuild=$(sed '3q;d' "$_cacheFile")
 
 function binExists() { type "$1">/dev/null 2>&1; }
 function binDetails() { 
@@ -248,275 +377,248 @@ function binDetails() {
 
 [ "$EUID" -eq 0 ] && _output oops "*!* This script should not be run using sudo, or as the root user!"
 
-if binExists "perl"; then
-    binDetails "$_"
-else
-    _output oops "$_ was not found, .. please install it properly."
-fi
-
-if binExists "java"; then
-    binDetails "$_"
-    _output debug "Gathering Java information. Found: $_cmdversion Minimum required: $_minJavaVersion"
-    if version_gt "$_cmdversion" "$_minJavaVersion"; then
-        _output debug "Installed $_cmd version $_cmdversion is newer than $_minJavaVersion (this is great)!"
-        if [ -z "$_javaBin" ]; then
-            # if _javaBin is empty, we want to auto discover, lets try
-            _output debug "_javaBin is empty, trying to auto discover java path"
-            if [ -z "$_cmdpath" ]; then
-                # if cmdpath is empty, we are in trouble, quit script
-                _output oops "Path to java bin was found empty, maybe set _javaBin"
-            else
-                # else cmdpath is not empty, we could use that path, set it
-                _javaBin="$_cmdpath"
-                _output debug "Path to java auto discovered: $_javaBin"
-            fi
-        else
-            # else _javaBin is not empty, we want to use this instead of cmdpath, set it
-            _output debug "Path to java was set in _javaBin, using this instead of auto discovery."
-        fi
-    else
-        _output oops "Installed $_cmd version $_cmdversion is NOT newer \\n -> Please upgrade to he minimal required version: $_minJavaVersion "
-    fi
-else
-    _output oops "$_ was not found, please install it for this operating system \\n -> https://www.digitalocean.com/community/tutorials?q=install+java"
-fi
-
 if binExists "git"; then
     binDetails "$_"
 else
     _output oops "$_ was not found, please install it for this operating system \\n -> https://www.digitalocean.com/community/tutorials/how-to-contribute-to-open-source-getting-started-with-git"
 fi
 
-if binExists "curl"; then
-    binDetails "$_"
-    if [ "$_verboseOutput" == true ]; then
-        _jsonGet="curl -f -L "
-        _jsonDownload="curl -L -O"
-    else
-        _jsonGet="curl -f -L -s"
-        _jsonDownload="curl -L -s -O"
+### SELECT THE SPIGOT REVISION
+
+function check_for_newer_revision {
+    local revisions newestRevision requestedRelease newestInfo reply
+    if ! revisions=$(published_revisions) || [ -z "$revisions" ]; then
+        _output "Could not check for newer Spigot revisions at $_spigotVersionsUrl/. Continuing with $_revision."
+        return
     fi
-    _output debug "We can use curl, no need to check for wget"
+    newestRevision="${revisions%%$'\n'*}"
+
+    if [ "$_revision" != latest ]; then
+        requestedRelease="${_revision%%-*}"
+        [ "$newestRevision" != "$_revision" ] || return
+        [[ $(printf '%s\n' "$requestedRelease" "$newestRevision" | LC_ALL=C sort -V | tail -n 1) == "$newestRevision" ]] || return
+    fi
+
+    if ! newestInfo=$(spigot_revision_info "$newestRevision"); then
+        _output "Could not verify Spigot $newestRevision. Continuing with $_revision."
+        return
+    fi
+    [ "${newestInfo%% *}" != "${_revisionInfo%% *}" ] || return
+
+    if [ "$_revision" = latest ]; then
+        _output "Spigot $newestRevision is also available. Staying on the latest stable build. Use --rev $newestRevision to select it."
+        return
+    fi
+
+    _output "Newer Spigot revision $newestRevision is available."
+    if [ "$_automatic" = true ] ||
+        { [ -t 0 ] && read -r -p "Build $newestRevision instead of $_revision? [y/N] " reply && [[ $reply =~ ^([yY]|[yY][eE][sS])$ ]]; }; then
+        _revision="$newestRevision"
+        _revisionInfo="$newestInfo"
+    fi
+}
+
+_revisionInfo=$(spigot_revision_info "$_revision") ||
+    _output oops "Could not verify Spigot revision $_revision at $_spigotVersionsUrl/$_revision.json."
+check_for_newer_revision
+read -r _currentSpBuild _minJavaVersion _maxJavaVersion <<< "$_revisionInfo"
+
+# Stable and named aliases can point to the same build and produce a concrete versioned JAR.
+if [[ $_cacheMcBuild =~ $_revisionPattern && -s "$_dirBase/spigot-$_cacheMcBuild.jar" ]] &&
+    { [ "$_currentSpBuild" = "$_cacheSpBuild" ] ||
+        { [[ $_revision == "$_cacheMcBuild" && $_currentSpBuild =~ ^[0-9]+$ && $_cacheSpBuild =~ ^[0-9]+$ ]] &&
+            [ "$_currentSpBuild" -lt "$_cacheSpBuild" ]; }; }; then
+    _output okay "Spigot $_cacheMcBuild build $_cacheSpBuild is already installed."
+fi
+if [ "$_revision" = latest ]; then
+    _output "Selected latest stable Spigot build $_currentSpBuild."
 else
-    _output debug "$_ Not found, .. maybe we can use wget?"
-    if binExists "wget"; then
-        binDetails "$_"
-        if [ "$_verboseOutput" == true ]; then
-            _jsonGet="wget -O -"
-            _jsonDownload="wget"
+    _output "Selected Spigot $_revision build $_currentSpBuild."
+fi
+
+function compatible_java_home {
+    local javaSettings javaVersion javaHome
+    javaSettings=$("$1" -XshowSettings:properties -version 2>&1) || return 1
+    javaVersion=$(sed -n 's/^[[:space:]]*java\.specification\.version = //p' <<< "$javaSettings")
+    javaVersion="${javaVersion#1.}"
+    [[ $javaVersion =~ ^[0-9]+$ ]] || return 1
+    [ "$javaVersion" -ge "$_minJavaVersion" ] && [ "$javaVersion" -le "$_maxJavaVersion" ] || return 1
+
+    javaHome=$(sed -n 's/^[[:space:]]*java\.home = //p' <<< "$javaSettings")
+    if [[ $javaHome == */jre && -x "${javaHome%/jre}/bin/javac" ]]; then
+        javaHome="${javaHome%/jre}"
+    fi
+    [ -n "$javaHome" ] && [ -x "$javaHome/bin/java" ] && [ -x "$javaHome/bin/javac" ] || return 1
+    printf '%s\n' "$javaHome"
+}
+
+function find_build_java {
+    local candidate home version
+    if [ -n "$_javaBin" ]; then
+        candidate=$(command -v "$_javaBin") || return 1
+        compatible_java_home "$candidate"
+        return
+    fi
+
+    if [ -n "${JAVA_HOME:-}" ] && compatible_java_home "$JAVA_HOME/bin/java"; then
+        return 0
+    fi
+    if candidate=$(command -v java) && compatible_java_home "$candidate"; then
+        return 0
+    fi
+    if [ -x /usr/libexec/java_home ]; then
+        for ((version = _maxJavaVersion; version >= _minJavaVersion; version--)); do
+            home=$(/usr/libexec/java_home -F -v "$version" 2>/dev/null) || continue
+            compatible_java_home "$home/bin/java" && return 0
+        done
+    else
+        for candidate in /usr/lib/jvm/*/bin/java; do
+            [ -x "$candidate" ] && compatible_java_home "$candidate" && return 0
+        done
+    fi
+    return 1
+}
+
+_buildJavaHome=$(find_build_java) ||
+    _output oops "Spigot $_revision needs an installed JDK from Java $_minJavaVersion through $_maxJavaVersion. Set JAVA_HOME or _javaBin to a compatible JDK."
+export JAVA_HOME="$_buildJavaHome"
+export PATH="$JAVA_HOME/bin:$PATH"
+_javaBin="$JAVA_HOME/bin/java"
+_output debug "Using $_javaBin for Spigot $_revision (Java $_minJavaVersion through $_maxJavaVersion)."
+
+_jsonData=$($_jsonGet "$_jsonBtUrl") || _output oops "Failed to get the latest BuildTools release from $_jsonBtUrl."
+_buildToolsTagPattern='"tag_name"[[:space:]]*:[[:space:]]*"(build/b([0-9]+))"'
+if [[ $_jsonData =~ $_buildToolsTagPattern ]]; then
+    _jarBtUrl="$_buildToolsReleases/download/${BASH_REMATCH[1]}/$_jarBuildtools"
+    _currentBtBuild="${BASH_REMATCH[2]}"
+else
+    _output oops "Missing BuildTools release tag in $_jsonBtUrl."
+fi
+
+if [ "$_currentBtBuild" != "$_cacheBtBuild" ] || [ ! -s "$_jarBuildtoolsPath" ]; then
+    _output debug "Downloading BuildTools build $_currentBtBuild."
+    mkdir -p "$_dirBuildtools" || _output oops "Could not create $_dirBuildtools."
+    _jarBuildtoolsDownload="$_jarBuildtoolsPath.download"
+    if ! $_jarDownload "$_jarBuildtoolsDownload" "$_jarBtUrl" || [ ! -s "$_jarBuildtoolsDownload" ]; then
+        rm -f "$_jarBuildtoolsDownload"
+        _output oops "Download of $_jarBtUrl failed."
+    fi
+    mv -f "$_jarBuildtoolsDownload" "$_jarBuildtoolsPath" || _output oops "Could not install $_jarBuildtools."
+    sed -i.tmp "3s#.*#${_currentBtBuild}#" "$_cacheFile" || _output oops "Could not record the BuildTools build."
+else
+    _output debug "BuildTools build $_currentBtBuild is already downloaded."
+fi
+
+function read_server_port {
+    perl -e '
+        my %escapes = (t => "\t", r => "\r", n => "\n", f => "\f");
+        sub decode_property {
+            my ($text) = @_;
+            $text =~ s{\\(?:u([0-9a-fA-F]{4})|(u)|(.))}{
+                defined($1) ? chr(hex($1)) :
+                defined($2) ? die("Invalid Unicode escape in server.properties\n") :
+                $escapes{$3} // $3
+            }gse;
+            return $text;
+        }
+
+        open my $properties, "<", $ARGV[0] or die "$ARGV[0]: $!\n";
+        local $/;
+        my $contents = <$properties> // "";
+        my ($port, $entry, $continued) = (25565, "", 0);
+
+        # Java properties allow continued lines, escaped keys, and duplicate keys.
+        for my $line (split /\r\n?|\n/, "$contents\n", -1) {
+            $line =~ s/\A[ \t\f]+//;
+            next if !$continued && ($line eq "" || $line =~ /\A[#!]/);
+            $entry .= $line;
+            my ($slashes) = $entry =~ /(\\+)\z/;
+            $continued = defined($slashes) && length($slashes) % 2;
+            if ($continued) {
+                chop $entry;
+                next;
+            }
+            my ($key, $value) = $entry =~ /\A((?:\\.|[^\\ \t\f:=])*)[ \t\f]*(?:[:=][ \t\f]*)?(.*)\z/s;
+            $port = decode_property($value) if decode_property($key) eq "server-port";
+            $entry = "";
+        }
+
+        exit 1 unless $port =~ /\A\+?[0-9]+\z/ && $port >= 1 && $port <= 65535;
+        printf "%d\n", $port;
+    ' -- "$1"
+}
+
+function check_server_idle {
+    local properties="$_dirBase/server.properties" port listeners status
+    [[ -e "$properties" || -L "$properties" ]] || return 0
+    if [ ! -f "$properties" ] || ! port=$(read_server_port "$properties"); then
+        _output oops "Could not read a valid server-port from $properties. Use a port from 1 through 65535."
+    fi
+
+    if [ "$(uname -s)" = Linux ] && command -v ss >/dev/null; then
+        if ! listeners=$(LC_ALL=C ss -H -ltn "sport = :$port" 2>&1) ||
+            [[ -n "$listeners" && $listeners != LISTEN* ]]; then
+            printf '%s\n' "$listeners" >&2
+            _output oops "Could not inspect TCP port $port with ss."
+        fi
+    else
+        if listeners=$(LC_ALL=C lsof -nP -a "-iTCP:$port" -sTCP:LISTEN 2>&1); then
+            [ -n "$listeners" ] || _output oops "lsof returned no socket data for TCP port $port."
         else
-            _jsonGet="wget -q -O -"
-            _jsonDownload="wget -q"
+            status=$?
+            # lsof exits 1 with no output when there are no matching sockets.
+            if [ "$status" -ne 1 ] || [ -n "$listeners" ]; then
+                printf '%s\n' "$listeners" >&2
+                _output oops "Could not inspect TCP port $port with lsof."
+            fi
         fi
-        _output debug "We can use wget, great."
-    else
-        _output oops "$_ also not found, .. we require either curl or wget \\n -> https://www.cyberciti.biz/faq/how-to-install-curl-command-on-a-ubuntu-linux/ \\n -> https://www.cyberciti.biz/faq/how-to-install-wget-togetrid-of-error-bash-wget-command-not-found/"
     fi
-fi
 
-# And now we can get some online data about spigot and buildtools
-
-### GET BUILD NUMBERS
-
-###
-#
-# # What is the latest Minecraft build they're making Spigot for?
-# https://hub.spigotmc.org/stash/projects/SPIGOT/repos/builddata/raw/info.json
-#
-###
-_latest=false
-_jsonKey="minecraftVersion"
-_jsonData=$($_jsonGet $_jsonMcUrl)
-_jsonValue="\"($_jsonKey)\": \"([^\"]*)\""
-while read -r l; do
-    if [[ $l =~ $_jsonValue ]]; then
-        _jsonResult="${BASH_REMATCH[2]}"
+    if [ -n "$listeners" ]; then
+        _output oops "TCP port $port has a listener. Stop the server before building or replacing its JAR."
     fi
-done <<< "$_jsonData"
-if [ -z "$_jsonResult" ]; then
-    _output oops "Failed to get '$_jsonKey' from '$_jsonMcUrl', quitting script!"
-else
-    _currentMcBuild="$_jsonResult"
-    unset _jsonResult
-    _output debug "Found MineCraft version number online: '$_currentMcBuild' "
-fi
+}
 
-###
-#
-# What is the latest Spigot nightly build number?
-# https://hub.spigotmc.org/versions/latest.json
-#
-###
-_jsonKey="name"
-_jsonData=$($_jsonGet $_jsonSpUrl)
-_jsonValue="\"($_jsonKey)\": \"([^\"]*)\""
-while read -r l; do
-    if [[ $l =~ $_jsonValue ]]; then
-        _jsonResult="${BASH_REMATCH[2]}"
-    fi
-done <<< "$_jsonData"
-if [ -z "$_jsonResult" ]; then
-    _output debug "Failed to get '$_jsonKey' from '$_jsonSpUrl', trying with --rev latest"
-    _jsonSpUrl="$_urlBase/versions/latest.json"
-    _jsonData=$($_jsonGet $_jsonSpUrl)
-    _jsonValue="\"($_jsonKey)\": \"([^\"]*)\""
-    while read -r l; do
-        if [[ $l =~ $_jsonValue ]]; then
-            _jsonResult="${BASH_REMATCH[2]}"
-        fi
-    done <<< "$_jsonData"
-    if [ -z "$_jsonResult" ]; then
-        _output oops "Failed to get '$_jsonKey' from '$_jsonSpUrl', I really tried."
-    else
-        _currentSpBuild="$_jsonResult"
-        _latest=true
-        _output debug "Couldn't find what you wanted, but latest Spigot build number online seems to be: '$_currentSpBuild'"
-        _output debug "$B *!* NOTICE PLEASE: This is not really '$_minecraftVersion', but actually build: '$_currentSpBuild', please double check what you set for _minecraftVersion."
-    fi
-    unset _jsonResult
-else
-    _currentSpBuild="$_jsonResult"
-    unset _jsonResult
-    _output debug "Found Spigot build number online: '$_currentSpBuild'"
-fi
+check_server_idle
 
-###
-#
-# What is the latest BuildTools build number?
-# https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/buildNumber
-#
-###
-
-_jsonData=$($_jsonGet $_jsonBtUrl)
-if [ -z "$_jsonData" ]; then
-    _output oops "Failed to get data from $_jsonBtUrl, quitting script!"
-else
-    _currentBtBuild="$_jsonData"
-    _output debug "Found BuildTools build number online: $_currentBtBuild"
-fi
-
-## What do we have?
-_output debug "Found the cached data (offline): MC: $_cacheMcBuild, SP: $_cacheSpBuild, BT: $_cacheBtBuild"
-_output debug "Found the current data (online): MC: $_currentMcBuild, SP: $_currentSpBuild, BT: $_currentBtBuild"
-
-# And COMPARE that against our cached data (regardless if that's old or new)
-
-# We want builds for 26.1.x, so the cached version and the current version have to both be 26.1.x
-# PATCH if [ "$_cacheMcBuild" == "$_currentMcBuild" ]; then
-if [ "$_minecraftVersion" == "$_currentMcBuild" ]; then
-    # success, 26.1.x == 26.1.x
-    _output debug "Comparing MC : OK; we can continue.."
-else
-    # failure, current must be newer
-    _output "Comparing MC : Failure; Spigot $_currentMcBuild detected, we seem to want Minecraft $_cacheMcBuild builds. We are automatically pausing the script here to make sure you do not accidentally upgrade or downgrade $_currentMcBuild server to 1.12 or 1.19.4 or whatever!"
-    read -p "Do you still want to build $_jarSpigot? [y/N]" -n 1 -r
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        [[ "$0" = "$BASH_SOURCE" ]] && exit 1 || return 1
-    fi
-    sed -i.tmp "1s#.*#${_currentMcBuild}#" "$_cacheFile"
-fi
-
-# Spigot is being build against the right Minecraft version, but do we want to build a new Spigot?
-# If the cached version is the same as the current version, we are done, exit the script.
-# and otherwise there is a newer build out, we should go get it and compile a new jar.
-if [ "$_currentSpBuild" -le "$_cacheSpBuild" ]; then
-    # success, current Spigot build is less than or equal to our cached version (so it's older, or the same)
-    _output oops "Comparing SP : OK; Latest Spigot $_currentSpBuild is not newer, nothing to do. Quitting!"
-    # Wait, .. check if cache file state is false, if so .. we quit last time we run it..
-    # maybe it's fixed now, we have to assume we want to run the script again.
-    # if state is positive, then we're outtah here.
-else
-    # failure, current must be newer, we should go get it and copmile a new jar
-    _output debug "Comparing SP : OK; Newer build found ($_currentSpBuild), we can continue.."
-    # Updating our cache file with the newer build number
-    sed -i.tmp "2s#.*#${_currentSpBuild}#" "$_cacheFile"
-fi
-
-# Ok, we know there's a new build out for Spigot for Minecraft 26.1.x,
-# we can make it with buildtools, however, we have to make sure
-# we are using the current version of buildtools, one more comparison
-if [ "$_currentBtBuild" == "$_cacheBtBuild" ]; then
-    # success, current BuildTools build is equal to our cached version (so it's the same)
-    _output debug "Comparing BT : OK; No newer build found, we can just do an upgrade.."
-    # no need to quit script or download anything, compile Spigot with the buildtools.jar we have
-else
-    # failure, current must be newer, we should go get it and use that instead.
-    _output debug "Comparing BT : OK; Not matching. Build found ($_currentBtBuild), we should get it.."
-    # updating cache with newer build number:
-    sed -i.tmp "3s#.*#${_currentBtBuild}#" "$_cacheFile"
-    # we need to download the newer buildtools before we compile spigot with the new bt jar.
-
-    _output debug "Deleting old $_dirBuildtools directory .."
-    rm -rf $_dirBuildtools
-    _output debug "Done. Next, downloading $_jarBuildtools .."
-    cd "$_dirBase" || _output oops "Could not change to $_dirBase"
-    $_jsonDownload $_jarBtUrl || _output oops "Download of $_jarBtUrl failed."
-    mkdir $_dirBuildtools
-    mv $_jarBuildtools $_dirBuildtools
-    _output debug "Upgrade: BuildTools jar downloaded .. ready to go."
-fi
-
-# Update: What happened?
-# If the script didn't quit here, that means we have a new spigot build for 26.1.x of minecraft,
-# and we know if we can upgrade spigot with the buildtools we have, or if we need to get a new jar.
-
-# do we just update spigot?
-# do we get buildtools?
-
-## cache sh ends here
-## buildtools sh starts here
-
-cd "$_dirBase" || _output oops "Could not change to '$_dirBase'"
-
-_file="server.properties"
-_netfind() { _test=$(lsof -iTCP -sTCP:LISTEN -n -P | grep -i "$1");
-    if [ -z "$_test" ]; then
-        _output debug "Found '$_file' (good!), and found nothing listening on port '$_port' (good!).\\nAssuming there's no server running, we can make the server jar"
-    else
-        _output debug "$_test\\nPossible solutions: Stop the server first, or run this script in an empty directory"
-        _output oops "Found a server running, halting script, I don't want to replace that jar!"
-    fi
-}; [[ -f "$_file" ]] && _port=$(grep "^server-port=" $_file | awk -F= '{print $2}') && _netfind $_port || _output debug "Found no '$_file' (good!), we can replace the server jar"
-
-if [ $_latest = true ]; then
-    _minecraftVersion="$_currentMcBuild"
-    _jarSpigot="spigot-$_minecraftVersion.jar"
-    _jarSpigotBackup="spigot-$_minecraftVersion._jar"
-fi 
-
-_jarSpigotExisting="$_dirBase/$_jarSpigot"
-_jarSpigotBackup="$_dirBase/$_jarSpigotBackup"
-
-# is there an old spigot jar backup?
-if [ -f "$_jarSpigotBackup" ]; then
-    _output debug "Found an existing jar backed up: '$_jarSpigotBackup', removing it.."
-    rm -f "$_jarSpigotBackup" # Clean up; removing backup
-else
-    _output debug "Found no existing jar backed up: '$_jarSpigotBackup', attempting to make one.."
-fi
-
-# is there a current spigot jar file to backup?
-if [ -f "$_jarSpigotExisting" ]; then
-    _output debug "Found an existing jar '$_jarSpigotExisting', backing it up.."
-    mv -f "$_jarSpigotExisting" "$_jarSpigotBackup" || _output oops "Backup move of $_jarSpigotExisting failed. "
-else
-    _output debug "Found no existing jar '$_jarSpigotExisting', it's okay, we're going to make one."
-fi
-
-_output debug "Done. Next, building new $_jarSpigot .. $B(can take a while, leave it running)"
+_output debug "Building Spigot revision $_revision. This can take a while."
 cd "$_dirBuildtools" || _output oops "Could not change to $_dirBuildtools"
-[ $_latest = true ] && _rev="--rev latest" || _rev="--rev $_minecraftVersion"
+_buildOutput=$(mktemp -d "${_dirBuildtools}output.XXXXXX") || _output oops "Could not create a temporary output directory."
+trap 'rm -rf -- "$_buildOutput"' EXIT
+_buildArgs=(-jar "$_jarBuildtools" --rev "$_revision" --output-dir "$_buildOutput")
 if [ "$_verboseOutput" == true ]; then
-    # do not hide JVE output during compile
-    $_javaBin $_javaMemory $_javaParams -jar $_jarBuildtools $_rev || _output oops "Failed; Could not build '$_jarBuildtools'. Quitting!"
-    # _output debug "pretending to build.."
+    "$_javaBin" $_javaMemory $_javaParams "${_buildArgs[@]}" || _output oops "BuildTools failed for revision $_revision."
 else
-    # do not display JVE output during compile (assuming value false)
-    $_javaBin $_javaMemory $_javaParams -jar $_jarBuildtools $_rev > /dev/null 2>&1 || _output oops "Failed; Could not build '$_jarBuildtools'. Quitting!"
+    "$_javaBin" $_javaMemory $_javaParams "${_buildArgs[@]}" > /dev/null 2>&1 ||
+        _output oops "BuildTools failed for revision $_revision. See BuildTools/BuildTools.log.txt."
 fi
 
-_output debug "Done. Next, isolating $_jarSpigot .."
-mv -f "$_jarSpigot" "$_dirBase" || _output oops "Failed; No such file or directory. Quitting!"
+_builtJars=("$_buildOutput"/spigot-*.jar)
+if [ "${#_builtJars[@]}" -ne 1 ] || [ ! -s "${_builtJars[0]}" ]; then
+    _output oops "Expected one Spigot JAR from BuildTools for revision $_revision."
+fi
+_jarSpigot="${_builtJars[0]##*/}"
+_builtVersion="${_jarSpigot#spigot-}"
+_builtVersion="${_builtVersion%.jar}"
+[[ $_builtVersion =~ $_revisionPattern ]] || _output oops "BuildTools returned an unexpected JAR name $_jarSpigot."
+_jarSpigotExisting="$_dirBase/$_jarSpigot"
+_jarSpigotBackup="$_dirBase/spigot-$_builtVersion._jar"
+_pendingBackup=""
+
+if [ -f "$_jarSpigotExisting" ]; then
+    _pendingBackup="$_buildOutput/previous-spigot.jar"
+    cp -p "$_jarSpigotExisting" "$_pendingBackup" || _output oops "Backup of $_jarSpigot failed."
+fi
+
+check_server_idle
+if [ -n "$_pendingBackup" ]; then
+    _output debug "Backing up the installed $_jarSpigot."
+    mv -f "$_pendingBackup" "$_jarSpigotBackup" || _output oops "Could not save the backup of $_jarSpigot."
+fi
+mv -f "${_builtJars[0]}" "$_jarSpigotExisting" || _output oops "Could not install $_jarSpigot."
+sed -i.tmp -e "1s#.*#${_builtVersion}#" -e "2s#.*#${_currentSpBuild}#" "$_cacheFile" ||
+    _output oops "Could not record the Spigot build."
+
 cd "$_dirBase" || _output oops "Failed; Could not change to $_dirBase. Quitting!"
 
 ls -lh "$_jarSpigot" || _output oops "Failed; Could not list '$_jarSpigot'. Quitting!"

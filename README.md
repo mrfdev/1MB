@@ -24,10 +24,10 @@ We operate a **standalone Minecraft 26.2 server** using [Paper 26.2 server softw
 ## 🚀 Quick Start
 
 1. **Connect:**  
-   - Java Edition 26.2: `1moreblock.com:25565`
+   - **Java Edition 26.3 (recommended):** `1moreblock.com:25565`
    - Bedrock Edition: `1moreblock.com:19132` via Geyser with Floodgate authentication
 
-   Java players must currently use Minecraft 26.2; other Java client versions cannot connect. Bedrock players must use a version currently supported by [Geyser](https://geysermc.org/wiki/geyser/supported-versions/).
+   Java players: see [Getting Started](https://docs.1moreblock.com/player-guides/getting-started/) for launcher help. Bedrock players must use a version currently supported by [Geyser](https://geysermc.org/wiki/geyser/supported-versions/).
 2. **Read Rules:**
    [Server Rules](https://rules.1moreblock.com)
 3. **Join Community:**
@@ -57,7 +57,7 @@ We operate a **standalone Minecraft 26.2 server** using [Paper 26.2 server softw
 - **Host Java Runtime:** Java 26.0.2
 - **Server Software:** [Paper 26.2](https://papermc.io/downloads/paper)
 - **Bedrock Address:** `1moreblock.com:19132`
-- **Client Compatibility:** Java players must use 26.2; Bedrock players can join with a version currently supported by [Geyser](https://geysermc.org/wiki/geyser/supported-versions/) via Geyser with Floodgate authentication
+- **Client Compatibility:** Java 26.3 is recommended; Bedrock players can join with a version currently supported by [Geyser](https://geysermc.org/wiki/geyser/supported-versions/) via Geyser with Floodgate authentication
 - **Host Hardware:** Apple M-series (M1, M2 Pro, M4 Pro)
 - **Primary Game Modes:** Survival, Creative, OneBlock, Skyblock, Event worlds
 
@@ -124,7 +124,7 @@ We welcome:
 - **Current Minecraft Version:** Minecraft 26.2
 - **Current Server Software:** [Paper 26.2](https://papermc.io/downloads/paper)
 - **Current Host Java Runtime:** Java 26.0.2
-- **Supported Clients:** Minecraft Java Edition 26.2 and Bedrock Edition versions currently supported by [Geyser](https://geysermc.org/wiki/geyser/supported-versions/) via Geyser with Floodgate authentication
+- **Player Clients:** Minecraft Java Edition 26.3 is recommended. For Bedrock Edition, see the [Geyser version list](https://geysermc.org/wiki/geyser/supported-versions/) and connect via Geyser with Floodgate authentication
 
 ---
 

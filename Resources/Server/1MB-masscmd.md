@@ -10,7 +10,8 @@ command-line tools.
 
 | Run | What happens |
 | --- | --- |
-| `./1MB-masscmd.sh` | Choose `cmd`, `ban`, `--help` or `q`. Enter selects `cmd`. |
+| `./1MB-masscmd.sh` | Choose `cmd`, `ban`, `--help`, `--check` or `q`. Enter selects `cmd`. |
+| `./1MB-masscmd.sh --check` | Verify the tmux console without loading a batch or sending input. |
 | `./1MB-masscmd.sh cmd` | Preview `commands.txt`, with three seconds between sends. |
 | `./1MB-masscmd.sh ban` | Preview `banlist.txt`, with three seconds between silent CMI bans. |
 | `./1MB-masscmd.sh cmd event.txt --dry-run` | Validate and preview a different file without contacting tmux. |
@@ -77,8 +78,13 @@ or check whether they are already banned.
 The default session is `mcserver`. If you renamed it in `1MB-start.sh`,
 change `session` near the top of MassCMD to match. Start the server from
 the same directory and leave the console at its empty `> ` prompt.
+Use `./1MB-masscmd.sh --check` to verify the target independently of the
+input file. A successful check prints the session and pane ID.
+
 Before each send the script checks for one foreground Java console in
-that directory, verifies the same tmux pane and Java process, and refuses
+that directory. It follows the process tree on the pane's terminal, so
+launching Java through a login shell and the Bash launcher also works.
+It verifies the same tmux pane and Java process throughout the batch and refuses
 busy, disabled, synchronized or copy-mode panes. Leave the console alone
 during a batch.
 

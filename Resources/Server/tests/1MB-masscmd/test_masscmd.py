@@ -85,7 +85,7 @@ class MassCmd(unittest.TestCase):
 
     def test_help_explains_both_files_and_confirmation(self):
         help_text = self.run_cli("--help")
-        for word in ("cmd", "commands.txt", "banlist.txt", "--dry-run", "confirm"):
+        for word in ("cmd", "commands.txt", "banlist.txt", "--dry-run", "--check", "confirm"):
             self.assertIn(word, help_text)
 
     def test_command_preview_preserves_order_duplicates_and_text(self):
@@ -239,6 +239,55 @@ class MassCmd(unittest.TestCase):
         self.assertEqual((self.root / "delays").read_text(), "3\n3\n3\n3\n")
         self.assertFalse((self.root / "mistake").exists())
 
+    def test_foreground_java_behind_a_shell_and_launcher(self):
+        (self.server / "commands.txt").write_text("list\n")
+        # Older 1MB-start.sh runs the Bash launcher inside the pane's login shell.
+        (self.root / "processes").write_text(
+            "100 23 100 200 -zsh\n"
+            "150 1 150 200 -zsh\n"
+            "200 100 200 200 bash\n"
+            "250 200 200 200 /usr/bin/java\n")
+        self.assertIn("Sent 1/1", self.interactive("cmd", keys=b"y\n"))
+        self.assertEqual(self.received.read_bytes(), b"list\r")
+
+    def test_check_accepts_java_as_pane_owner_and_reports_wrong_directory(self):
+        (self.root / "processes").write_text("100 23 100 100 java\n")
+        self.assertIn("Nothing sent", self.run_cli("--check"))
+        (self.root / "panes").write_text(f"mcserver|23|%17|100|/dev/ttys099|0|0|0|0|6|2|{self.root}\n")
+        self.assertIn("directory", self.run_cli("--check", status=1))
+        self.assertFalse(self.received.exists())
+
+    def test_java_must_be_unique_foreground_and_belong_to_the_pane(self):
+        (self.server / "commands.txt").write_text("list\n")
+        shell = "100 23 100 200 -zsh\n200 100 200 200 bash\n"
+        java = "250 200 200 200 /usr/bin/java\n"
+        for processes in (
+            shell + "250 200 250 200 /usr/bin/java\n",  # background
+            shell + "250 200 0 0 /usr/bin/java\n",  # no foreground group
+            shell + "250 1 200 200 /usr/bin/java\n",  # unrelated
+            shell + "250 240 200 200 /usr/bin/java\n",  # incomplete tree
+            shell + "250 240 200 200 /usr/bin/java\n240 250 200 200 bash\n",  # cycle
+            shell + java + "251 200 200 200 /usr/bin/java\n",  # ambiguous
+        ):
+            with self.subTest(processes=processes):
+                (self.root / "processes").write_text(processes)
+                self.assertIn("0/1 sent", self.interactive("cmd", keys=b"y\n", status=1))
+                self.assertFalse(self.received.exists())
+
+    def test_check_only_inspects_the_console_without_reading_a_batch(self):
+        (self.root / "processes").write_text(
+            "250 200 200 200 /usr/bin/java\n200 100 200 200 bash\n100 23 100 200 -zsh\n")
+        output = self.run_cli("--check")
+        self.assertIn("mcserver", output)
+        self.assertIn("%17", output)
+        self.assertIn("Nothing sent", output)
+        self.assertEqual((self.root / "calls").read_text(), "list-panes\ncapture-pane\n")
+        (self.root / "busy").touch()
+        self.assertIn("empty prompt", self.run_cli("--check", status=1))
+        self.run_cli("--check", "cmd", status=1)
+        self.assertFalse(self.received.exists())
+        self.assertFalse((self.server / ".1MB-masscmd.lock").exists())
+
     def test_partial_batch_stops_at_the_first_uncertain_line(self):
         (self.server / "commands.txt").write_text("list\n# skip\nsay two\nsay three\n")
         for marker in ("fail-second", "replaced"):
@@ -336,7 +385,7 @@ class MassCmd(unittest.TestCase):
         self.assertIn("Send 1 command to mcserver? [y/N]", output)
         (self.server / "banlist.txt").write_text(".Alex\nBob\n")
         self.assertIn("Send 2 bans to mcserver? [y/N]", self.interactive(keys=b"ban\nn\n"))
-        self.assertIn("1.0.0", self.run_cli("--version"))
+        self.assertIn("1.0.1", self.run_cli("--version"))
 
     def test_quoted_luckperms_tokens_cannot_bypass_resolution(self):
         self.cache(("Kate", JAVA), (".Alex", BEDROCK))

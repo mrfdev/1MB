@@ -5,6 +5,7 @@ cd "$TMUX_TMPDIR"
 case ${0##*/} in
     ps)
         [[ $* == *"/dev/ttys099"* ]] || exit 1
+        if [[ -f processes ]]; then cat processes; exit 0; fi
         printf '100 23 100 100 /bin/bash\n'
         if [[ ! -e no-java ]]; then
             java=101

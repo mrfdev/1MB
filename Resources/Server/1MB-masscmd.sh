@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 
 # @Filename: 1MB-masscmd.sh
-# @Version: 1.0.0, build 001
+# @Version: 1.0.1, build 002
 # @Release: December 22nd, 2026
 # @Description: Preview and send a batch of Minecraft console commands or CMI bans.
 # @Install: chmod +x 1MB-masscmd.sh
 # @URL: https://scripts.1moreblock.com/
 
 set -o pipefail
-version='1MB MassCMD 1.0.0'
+version='1MB MassCMD 1.0.1'
 session=mcserver
 reason='Stolen accounts not welcome - buy minecraft to play'
 
@@ -22,6 +22,7 @@ show_help() {
     cat <<'HELP'
 Usage:
   ./1MB-masscmd.sh
+  ./1MB-masscmd.sh --check
   ./1MB-masscmd.sh cmd [file] [--delay SECONDS] [--dry-run]
   ./1MB-masscmd.sh ban [file] [--reason "Reason"] [--delay SECONDS] [--dry-run]
 
@@ -30,6 +31,7 @@ Usage:
   --delay     Whole seconds between sends (0 to 86400).
   --reason    Override the ban reason for this batch.
   --dry-run   Check the file and preview the batch offline.
+  --check     Verify the tmux console without loading a batch or sending input.
   --version   Show this version.
   --help, -h  Show this help.
 
@@ -50,9 +52,13 @@ parse_options() {
     case ${1-} in
         --help|-h) show_help; exit 0 ;;
         --version) printf '%s\n' "$version"; exit 0 ;;
+        --check)
+            (( $# == 1 )) || fail "Use --check on its own."
+            check_only
+            exit 0 ;;
         cmd) mode=cmd; file="$server_dir/commands.txt" ;;
         ban) mode=ban; file="$server_dir/banlist.txt" ;;
-        *) fail "Choose cmd, ban or --help." ;;
+        *) fail "Choose cmd, ban, --check or --help." ;;
     esac
     shift
     dry_run=false
@@ -318,19 +324,37 @@ preview() {
     printf '.\n'
 }
 
-# The 1MB launcher waits for a Java child, so pane_current_command can be
-# "bash". Match a foreground Java process on this pane's own terminal.
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        type -P "$tool" >/dev/null || fail "Required tool missing: $tool."
+    done
+}
+
+# Older launchers start Bash inside a tmux login shell. Follow the parent
+# chain on this terminal instead of assuming Java is the pane's direct child.
 check_console() {
     local format panes name tmux_pid id owner tty dead in_mode disabled synced y x path
-    local java identity='' row prompt
+    local java identity='' row prompt matched=false
     format='#{session_name}|#{pid}|#{pane_id}|#{pane_pid}|#{pane_tty}|#{pane_dead}|#{pane_in_mode}|#{pane_input_off}|#{pane_synchronized}|#{cursor_y}|#{cursor_x}|#{pane_current_path}'
     panes=$(tmux list-panes -s -t "=$session" -F "$format") || fail "Cannot inspect tmux session $session."
     while IFS='|' read -r name tmux_pid id owner tty dead in_mode disabled synced y x path; do
         [[ $name == "$session" && $id =~ ^%[0-9]+$ && $path == "$server_dir" ]] || continue
         [[ $owner =~ ^[0-9]+$ && $tmux_pid =~ ^[0-9]+$ && $tty == /dev/* && $dead == 0 ]] || continue
+        matched=true
         java=$(ps -ww -t "$tty" -o pid=,ppid=,pgid=,tpgid=,comm= |
             awk -v owner="$owner" '
-                ($1 == owner || $2 == owner) && $3 == $4 && $0 ~ /[ \/]java *$/ { print $1 }
+                { parent[$1] = $2 }
+                $3 > 0 && $3 == $4 && $0 ~ /[ \/]java *$/ { candidate[$1] = 1 }
+                END {
+                    for (pid in candidate) {
+                        p = pid
+                        for (depth = 0; depth < NR && (p in parent); depth++) {
+                            if (p == owner) { print pid; break }
+                            p = parent[p]
+                        }
+                    }
+                }
             ') || fail "Cannot inspect processes for pane $id."
         [[ -n $java ]] || continue
         [[ -z $identity && $java =~ ^[0-9]+$ ]] || fail "More than one possible Java console."
@@ -340,11 +364,19 @@ check_console() {
         row=$y
         identity="$tmux_pid:$id:$owner:$java"
     done <<< "$panes"
+    [[ $matched == true ]] || fail "No live tmux pane in $session matches directory $server_dir."
     [[ -n $identity ]] || fail "No foreground Java console in tmux $session for $server_dir."
     [[ -z $pinned || $pinned == "$identity" ]] || fail "The console changed during this batch."
     pinned=$identity
     prompt=$(tmux capture-pane -p -t "$pane" -S "$row" -E "$row") || fail "Cannot check pane $pane."
     [[ $prompt == '>' ]] || fail "Console $pane is not at an empty prompt."
+}
+
+check_only() {
+    local pinned='' pane=''
+    require_tools tmux ps awk
+    check_console
+    printf 'Verified idle Java console in tmux %s, pane %s. Nothing sent.\n' "$session" "$pane"
 }
 
 finish_batch() {
@@ -356,12 +388,10 @@ finish_batch() {
 }
 
 send_batch() {
-    local i tool pinned='' pane=''
-    for tool in tmux ps awk mkdir rmdir; do
-        type -P "$tool" >/dev/null || fail "Required tool missing: $tool."
-    done
+    local i pinned='' pane=''
+    require_tools tmux ps awk mkdir rmdir
     if (( count > 1 && delay > 0 )); then
-        type -P sleep >/dev/null || fail "Required tool missing: sleep."
+        require_tools sleep
     fi
     sent=0
     lock="$server_dir/.1MB-masscmd.lock"
@@ -395,7 +425,7 @@ send_batch() {
 server_dir=$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || fail "Cannot find server directory."
 if (( $# == 0 )); then
     [[ -t 0 ]] || { show_help; exit 0; }
-    printf 'cmd, ban, --help or q? (Enter for cmd) '
+    printf 'cmd, ban, --help, --check or q? (Enter for cmd) '
     IFS= read -r choice || exit 0
     case $choice in
         q|quit) exit 0 ;;

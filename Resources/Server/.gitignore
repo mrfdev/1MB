@@ -1,0 +1,4 @@
+# Local MassCMD input and run lock
+/commands.txt
+/banlist.txt
+/.1MB-masscmd.lock/

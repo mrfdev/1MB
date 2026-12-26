@@ -28,7 +28,7 @@
 #   ./1MB-ChristmasPlus.sh mrfloris --uuid                         # Same breakdown, with UUID displayed
 #   ./1MB-ChristmasPlus.sh 631e3896-da2a-4077-974b-d047859d76bc    # Lookup by UUID instead of name
 #   ./1MB-ChristmasPlus.sh 631e3896-da2a-4077-974b-d047859d76bc --uuid # UUID lookup with UUID also shown
-#   ./1MB-ChristmasPlus.sh all                                     # Show players who missed no or less than 2 days
+#   ./1MB-ChristmasPlus.sh all                                     # Show players who missed at most 2 days
 #   ./1MB-ChristmasPlus.sh complete                                # Show above + full per-day breakdown 1–LASTDAY
 #   ./1MB-ChristmasPlus.sh complete --uuid                         # Same full breakdown, but with UUIDs
 #   ./1MB-ChristmasPlus.sh allnames                                # List all players sorted by total claimed days
@@ -51,7 +51,7 @@ LASTDAY=24
 usage() {
   cat <<EOF
 Usage:
-  $(basename "$0") <day 1-LastDay> [--uuid]
+  $(basename "$0") <day 1-$LASTDAY> [--uuid]
   $(basename "$0") <playername|uuid> [--uuid]
   $(basename "$0") all [--uuid]
   $(basename "$0") complete [--uuid]
@@ -100,6 +100,14 @@ sql_escape() {
   local s=$1
   s=${s//\'/\'\'}
   printf "%s" "$s"
+}
+
+# Count only calendar days, even if the database contains other keys.
+count_claimed() {
+  jq --argjson last "$LASTDAY" '
+    . as $gifts
+    | [range(1; $last + 1) | select($gifts[tostring] == true)]
+    | length' <<<"$1" 2>/dev/null || echo 0
 }
 
 # --- mode: per-day --------------------------------------------------------
@@ -159,18 +167,16 @@ show_player() {
 
     local claimed_count claimed_list unclaimed_list unclaimed_count
 
-    claimed_count=$(jq --argjson max "$LASTDAY" 'to_entries | map(select(.value==true and (.key | tonumber) <= $max)) | length' <<<"$claimed" 2>/dev/null || echo 0)
+    claimed_count=$(count_claimed "$claimed")
 
-    claimed_list=$(jq -r 'to_entries
-      | map(select(.value==true) | .key | tonumber)
-      | sort
-      | map(tostring)
+    claimed_list=$(jq -r --argjson last "$LASTDAY" '
+      . as $gifts
+      | [range(1; $last + 1) | select($gifts[tostring] == true)]
       | join(", ")' <<<"$claimed" 2>/dev/null || echo "")
 
-    unclaimed_list=$(jq -r 'to_entries
-      | map(select(.value!=true) | .key | tonumber)
-      | sort
-      | map(tostring)
+    unclaimed_list=$(jq -r --argjson last "$LASTDAY" '
+      . as $gifts
+      | [range(1; $last + 1) | select($gifts[tostring] != true)]
       | join(", ")' <<<"$claimed" 2>/dev/null || echo "")
 
     [[ -z "$claimed_list" ]] && claimed_list="none"
@@ -179,7 +185,7 @@ show_player() {
       unclaimed_count=$((LASTDAY - claimed_count))
     else
       claimed_count=0
-      unclaimed_count=LASTDAY
+      unclaimed_count=$LASTDAY
     fi
     [[ -z "$unclaimed_list" ]] && unclaimed_list="none"
 
@@ -204,7 +210,7 @@ show_player() {
       echo "${label} got close to (${LASTDAY}): no, only ${claimed_count} claimed"
     fi
     echo
-  done < <(sqlite3 -tabs -noheader "$DB" "
+  done < <(sqlite3 -separator $'\t' -noheader "$DB" "
     SELECT uuid,name,claimedGifts
     FROM players
     WHERE lower(name) = lower('$esc')
@@ -232,8 +238,8 @@ show_all() {
     [[ -z "${claimed:-}" ]] && continue
 
     local claimed_count
-    claimed_count=$(jq --argjson max "$LASTDAY" 'to_entries | map(select(.value==true and (.key | tonumber) <= $max)) | length' <<<"$claimed" 2>/dev/null || echo 0)
-  
+    claimed_count=$(count_claimed "$claimed")
+
     local label="$name"
     if (( show_uuid )); then
       label="${name} (${uuid})"
@@ -253,7 +259,7 @@ show_all() {
         near2+=("$label")
         ;;
     esac
-  done < <(sqlite3 -tabs -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
+  done < <(sqlite3 -separator $'\t' -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
 
   echo "Players who have claimed all ${LASTDAY} calendar days: ${full_count} out of ${total_players} logged."
   if (( full_count == 0 )); then
@@ -364,7 +370,7 @@ show_stats_markdown() {
 
   local -a claimed_counts
   local -a names_by_day
-  local -a all_lines  # for allnames-style sorting
+  local -a all_lines=()  # for allnames-style sorting
   local d
   for (( d=1; d<=LASTDAY; d++ )); do
     claimed_counts[$d]=0
@@ -378,7 +384,7 @@ show_stats_markdown() {
     [[ -z "${claimed:-}" ]] && continue
 
     local claimed_count
-    claimed_count=$(jq --argjson max "$LASTDAY" 'to_entries | map(select(.value==true and (.key | tonumber) <= $max)) | length' <<<"$claimed" 2>/dev/null || echo 0)
+    claimed_count=$(count_claimed "$claimed")
 
     # For All/-1/-2 groups
     case "$claimed_count" in
@@ -416,8 +422,7 @@ show_stats_markdown() {
 
     # For allnames-style summary
     all_lines+=("${claimed_count}"$'\t'"${name}")
-#  done < <(sqlite3 -separator $'\t' "$DB" "SELECT uuid,name,claimedGifts FROM players;")
-  done < <(sqlite3 -tabs -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
+  done < <(sqlite3 -separator $'\t' -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
   echo "# Advent Day Summary"
   echo
   echo "- Total players logged: ${total_players}"
@@ -523,7 +528,7 @@ show_allnames() {
 
     local claimed_count=0
     if [[ -n "${claimed:-}" ]]; then
-      claimed_count=$(jq --argjson max "$LASTDAY" 'to_entries | map(select(.value==true and (.key | tonumber) <= $max))| length' <<<"$claimed" 2>/dev/null || echo 0)
+      claimed_count=$(count_claimed "$claimed")
     fi
 
     # apply min filter
@@ -544,18 +549,18 @@ show_allnames() {
     return
   fi
 
-  local IFS=$'\n'
-  local sorted=($(printf '%s\n' "${lines[@]}" | sort -rn -k1,1))
-  unset IFS
-
   echo "All tracked players (unique names) sorted by days claimed (most to least):"
   echo "(Total players in database: ${total_players}, shown with ≥ ${min_days} claimed days)"
   echo
 
-  if ((${#sorted[@]} == 0)); then
+  if ((${#lines[@]} == 0)); then
     echo "(none match the filter)"
     return
   fi
+
+  local IFS=$'\n'
+  local sorted=($(printf '%s\n' "${lines[@]}" | sort -rn -k1,1))
+  unset IFS
 
   local entry count label
   for entry in "${sorted[@]}"; do

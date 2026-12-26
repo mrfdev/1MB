@@ -8,7 +8,7 @@ This utility allows staff and server admins to inspect, audit, and export partic
 
 ## ✨ Features
 
-✔ Query who claimed a specific Advent day **(1–24)**  
+✔ Query who claimed a specific Advent day **(1–24 by default)**\
 ✔ Look up players by **name or UUID**  
 ✔ Show which days a player **claimed / missed**  
 ✔ Check who completed all days, or nearly did **(-1/-2)**  
@@ -49,13 +49,10 @@ chmod +x 1MB-ChristmasPlus.sh
 export DB_PATH=/path/to/database.db
 ```
 
+### Calendar length
 
-### If you wish to change the number of days counted:
-edit the
-```
-LASTDAYS=24 
-````
-statement in the script to the desired final calendar day.
+The script counts days 1 through `LASTDAY`. For a 31-day calendar, change `LASTDAY=24` to `LASTDAY=31` in the script.
+
 ---
 
 ## 🚀 Usage
@@ -64,7 +61,7 @@ If you run the script, it will spit out the usage page.
 
 ### 📘 Syntax / Usage
 ```bash
-./1MB-ChristmasPlus.sh <day 1-24> [--uuid]
+./1MB-ChristmasPlus.sh <day 1-LASTDAY> [--uuid]
 ./1MB-ChristmasPlus.sh <playername|uuid> [--uuid]
 ./1MB-ChristmasPlus.sh all [--uuid]
 ./1MB-ChristmasPlus.sh complete [--uuid]
@@ -82,7 +79,7 @@ If you run the script, it will spit out the usage page.
 ./1MB-ChristmasPlus.sh mrfloris --uuid                     # breakdown w/ UUID
 ./1MB-ChristmasPlus.sh 631e3896-da2a-4077-974b-d047859d76bc # lookup by UUID
 ./1MB-ChristmasPlus.sh 631e3896-da2a-4077-974b-d047859d76bc --uuid # with UUID shown back
-./1MB-ChristmasPlus.sh all                                 # full, 23-day, 22-day lists
+./1MB-ChristmasPlus.sh all                                 # all days claimed, or one or two days missed
 ./1MB-ChristmasPlus.sh complete                            # includes per-day breakdown
 ./1MB-ChristmasPlus.sh complete --uuid                     # per-day breakdown with UUID
 ./1MB-ChristmasPlus.sh allnames                            # sorted by total days claimed

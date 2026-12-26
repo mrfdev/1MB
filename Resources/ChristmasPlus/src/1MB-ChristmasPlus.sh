@@ -523,7 +523,7 @@ show_allnames() {
 
     local claimed_count=0
     if [[ -n "${claimed:-}" ]]; then
-      claimed_count=$(jq 'to_entries | map(select(.value==true)) | length' <<<"$claimed" 2>/dev/null || echo 0)
+      claimed_count=$(jq --argjson max "$LASTDAY" 'to_entries | map(select(.value==true and (.key | tonumber) <= $max))| length' <<<"$claimed" 2>/dev/null || echo 0)
     fi
 
     # apply min filter

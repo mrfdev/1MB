@@ -11,12 +11,13 @@ This utility allows staff and server admins to inspect, audit, and export partic
 ✔ Query who claimed a specific Advent day **(1–24)**  
 ✔ Look up players by **name or UUID**  
 ✔ Show which days a player **claimed / missed**  
-✔ Check who completed all 24, or nearly did **(23/22)**  
+✔ Check who completed all days, or nearly did **(-1/-2)**  
 ✔ Full **per-day breakdown** for every participant  
 ✔ Export Markdown statistics (`stats > file.md`)  
 ✔ List all unique players sorted by **total days claimed**  
 ✔ Filter players: `allnames <minDays>`  
 ✔ Optional `--uuid` flag to append UUIDs anywhere  
+✔ Configurable number of calendar days to count  
 
 ---
 
@@ -48,6 +49,13 @@ chmod +x 1MB-ChristmasPlus.sh
 export DB_PATH=/path/to/database.db
 ```
 
+
+### If you wish to change the number of days counted:
+edit the
+```
+LASTDAYS=24 
+````
+statement in the script to the desired final calendar day.
 ---
 
 ## 🚀 Usage
@@ -92,6 +100,11 @@ If you run the script, it will spit out the usage page.
 > Updated for **Paper 1.21.10+ & latest Christmas+ plugin**.
 > Code simplified, output clarified, and statistics improved.
 >
+
+
+## 📄 Changelog (v2.0.1)
+
+> Make final day configurable.
 
 ---
 

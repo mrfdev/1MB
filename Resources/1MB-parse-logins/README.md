@@ -56,6 +56,8 @@ Supports `.log` and `.log.gz` files in the `/logs/` folder.
 
 ---
 
+The parser creates missing blacklist files locally. Keep the lists and login reports private.
+
 ## Folder Structure
 
 ```

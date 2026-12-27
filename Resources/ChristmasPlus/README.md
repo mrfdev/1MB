@@ -34,8 +34,8 @@ This utility allows staff and server admins to inspect, audit, and export partic
 
 ### Release / Download
 ```bash
-# @Version: 2.0.0, build 031
-# @Release: December 1st, 2025
+# @Version: 2.0.2, build 034
+# @Release: December 27th, 2026
 ```
 - You can download it from here: [1MB-ChristmasPlus.sh](/Resources/ChristmasPlus/src/1MB-ChristmasPlus.sh)
 
@@ -51,7 +51,9 @@ export DB_PATH=/path/to/database.db
 
 ### Calendar length
 
-The script counts days 1 through `LASTDAY`. For a 31-day calendar, change `LASTDAY=24` to `LASTDAY=31` in the script.
+The script counts days 1 through `LASTDAY`. For a 31-day calendar, change `LASTDAY=24` to `LASTDAY=31` in the script. Use a positive whole number without leading zeros.
+
+All reports count a day once when its exact day number in `claimedGifts` has the JSON value `true`. For example, `{"1":true,"01":true,"extra":true}` counts as one claim for day 1. Padded keys, unrelated fields and days outside the calendar are ignored.
 
 ---
 
@@ -102,6 +104,14 @@ If you run the script, it will spit out the usage page.
 ## 📄 Changelog (v2.0.1)
 
 > Make final day configurable.
+
+## 📄 Changelog (v2.0.2)
+
+> All reports now use the same rules for claimed days. One-day calendars no longer show a negative day count.
+
+### Testing
+
+Run `bash tests/run-tests.sh` from `Resources/ChristmasPlus` to check the reports against a temporary SQLite database with sample players.
 
 ---
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 # @Filename: 1MB-ChristmasPlus.sh
-# @Version: 2.0.1, build 033
-# @Release: December 1st, 2025
+# @Version: 2.0.2, build 034
+# @Release: December 27th, 2026
 # @Description: Helps us query advent progress and generate stats from ChristmasPlus database.db
 # @Contact: I am @floris on Twitter, and mrfloris in MineCraft.
 # @Discord: @mrfloris on https://discord.gg/floris
@@ -78,8 +78,14 @@ EOF
   exit 1
 }
 
+if [[ ! "$LASTDAY" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: LASTDAY must be a positive whole number without leading zeros." >&2
+  exit 1
+fi
+
 MISSED1DAYS=$((LASTDAY-1))
 MISSED2DAYS=$((LASTDAY-2))
+
 require_tools() {
   if ! command -v sqlite3 >/dev/null 2>&1; then
     echo "Error: sqlite3 is required but not found in PATH." >&2
@@ -102,12 +108,18 @@ sql_escape() {
   printf "%s" "$s"
 }
 
-# Count only calendar days, even if the database contains other keys.
-count_claimed() {
-  jq --argjson last "$LASTDAY" '
+# Index one player's claims by calendar day. Only exact day keys with a
+# boolean true count, so extra keys and padded aliases cannot add claims.
+declare -a CLAIMED_DAYS
+read_claims() {
+  local d
+  CLAIMED_DAYS=()
+  while IFS= read -r d; do
+    CLAIMED_DAYS[d]=1
+  done < <(jq -r --argjson last "$LASTDAY" '
     . as $gifts
-    | [range(1; $last + 1) | select($gifts[tostring] == true)]
-    | length' <<<"$1" 2>/dev/null || echo 0
+    | range(1; $last + 1)
+    | select($gifts[tostring] == true)' <<<"$1" 2>/dev/null)
 }
 
 # --- mode: per-day --------------------------------------------------------
@@ -126,9 +138,8 @@ show_day() {
     [[ -z "${uuid:-}" ]] && continue
     [[ -z "${claimed:-}" ]] && continue
 
-    local has
-    has=$(jq -r --arg d "$day" '.[$d] // false' <<<"$claimed" 2>/dev/null || echo "false")
-    if [[ "$has" == "true" ]]; then
+    read_claims "$claimed"
+    if [[ -n "${CLAIMED_DAYS[day]:-}" ]]; then
       ((count++))
       if (( show_uuid )); then
         matches+=("${name} (${uuid})")
@@ -165,29 +176,17 @@ show_player() {
     [[ -z "${claimed:-}" ]] && continue
     ((found++))
 
-    local claimed_count claimed_list unclaimed_list unclaimed_count
-
-    claimed_count=$(count_claimed "$claimed")
-
-    claimed_list=$(jq -r --argjson last "$LASTDAY" '
-      . as $gifts
-      | [range(1; $last + 1) | select($gifts[tostring] == true)]
-      | join(", ")' <<<"$claimed" 2>/dev/null || echo "")
-
-    unclaimed_list=$(jq -r --argjson last "$LASTDAY" '
-      . as $gifts
-      | [range(1; $last + 1) | select($gifts[tostring] != true)]
-      | join(", ")' <<<"$claimed" 2>/dev/null || echo "")
-
-    [[ -z "$claimed_list" ]] && claimed_list="none"
-
-    if [[ "$claimed_count" =~ ^[0-9]+$ ]]; then
-      unclaimed_count=$((LASTDAY - claimed_count))
-    else
-      claimed_count=0
-      unclaimed_count=$LASTDAY
-    fi
-    [[ -z "$unclaimed_list" ]] && unclaimed_list="none"
+    local d claimed_count unclaimed_count claimed_list="" unclaimed_list=""
+    read_claims "$claimed"
+    claimed_count=${#CLAIMED_DAYS[@]}
+    unclaimed_count=$((LASTDAY - claimed_count))
+    for (( d=1; d<=LASTDAY; d++ )); do
+      if [[ -n "${CLAIMED_DAYS[d]:-}" ]]; then
+        claimed_list+="${claimed_list:+, }$d"
+      else
+        unclaimed_list+="${unclaimed_list:+, }$d"
+      fi
+    done
 
     local all_flag="No"
     if [[ "$claimed_count" -eq LASTDAY ]]; then
@@ -199,8 +198,8 @@ show_player() {
       label="${name} (${uuid})"
     fi
 
-    echo "${label} claimed advent days (${claimed_count}): ${claimed_list}"
-    echo "${label} has not claimed (${unclaimed_count}): ${unclaimed_list}"
+    echo "${label} claimed advent days (${claimed_count}): ${claimed_list:-none}"
+    echo "${label} has not claimed (${unclaimed_count}): ${unclaimed_list:-none}"
     echo "${label} has claimed all (${LASTDAY}) days: ${all_flag}"
 
     # "Got close" hint (Missed 1 or 2 days)
@@ -222,294 +221,136 @@ show_player() {
   fi
 }
 
-# --- mode: all / almost all ----------------------------------------------
+# --- shared output for all, complete, stats and allnames -------------------
 
-show_all() {
-  local show_uuid="$1"
+print_group() {
+  local mode="$1" days="$2" total="$3"
+  shift 3
+  local prefix="" suffix="" player
 
-  local total_players
-  total_players=$(sqlite3 "$DB" "SELECT COUNT(*) FROM players;")
+  if [[ "$mode" == stats ]]; then
+    prefix="- "
+    if (( days == LASTDAY )); then suffix=" (all)"; fi
+    echo "### $days days$suffix"
+    echo
+  elif (( days == LASTDAY )); then
+    echo "Players who have claimed all $days calendar days: $# out of $total logged."
+  else
+    echo "$days days: ($#)"
+  fi
 
-  local full_count=0 missed1_count=0 missed2_count=0
-  local -a full_names=() near1=() near2=()
+  if (( $# == 0 )); then
+    echo "${prefix}(none)"
+  else
+    for player in "$@"; do
+      echo "${prefix}${player}"
+    done
+  fi
+}
+
+print_rankings() {
+  local prefix="$1" count label
+  shift
+  while IFS=$'\t' read -r count label; do
+    echo "${prefix}${label}: ${count}"
+  done < <(printf '%s\n' "$@" | sort -rn -k1,1)
+}
+
+show_report() {
+  local mode="$1" show_uuid="$2"
+  local total_players=0 claimed_count label d
+  local -a full_names=() near1=() near2=() all_lines=()
+  local -a day_counts=() day_names=()
+
+  for (( d=1; d<=LASTDAY; d++ )); do
+    day_counts[d]=0
+    day_names[d]=""
+  done
 
   while IFS=$'\t' read -r uuid name claimed; do
-    [[ -z "${uuid:-}" ]] && continue
-    [[ -z "${claimed:-}" ]] && continue
+    ((total_players++))
+    [[ -z "${uuid:-}" || -z "${claimed:-}" ]] && continue
 
-    local claimed_count
-    claimed_count=$(count_claimed "$claimed")
-
-    local label="$name"
+    read_claims "$claimed"
+    claimed_count=${#CLAIMED_DAYS[@]}
+    label="$name"
     if (( show_uuid )); then
-      label="${name} (${uuid})"
+      label="$name ($uuid)"
     fi
 
     case "$claimed_count" in
-      $LASTDAY)
-        ((full_count++))
-        full_names+=("$label")
-        ;;
-      $MISSED1DAYS)
-        ((missed1_count++))
-        near1+=("$label")
-        ;;
-      $MISSED2DAYS)
-        ((missed2_count++))
-        near2+=("$label")
-        ;;
+      "$LASTDAY")     full_names+=("$label") ;;
+      "$MISSED1DAYS") near1+=("$label") ;;
+      "$MISSED2DAYS") near2+=("$label") ;;
     esac
+
+    [[ "$mode" == all ]] && continue
+    for d in "${!CLAIMED_DAYS[@]}"; do
+      ((day_counts[d]++))
+      day_names[d]+="${day_names[d]:+, }$label"
+    done
+    if [[ "$mode" == stats ]]; then
+      all_lines+=("$claimed_count"$'\t'"$label")
+    fi
   done < <(sqlite3 -separator $'\t' -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
 
-  echo "Players who have claimed all ${LASTDAY} calendar days: ${full_count} out of ${total_players} logged."
-  if (( full_count == 0 )); then
-    echo "(none)"
-  else
-    local p
-    for p in "${full_names[@]}"; do
-      echo "$p"
+  if [[ "$mode" == stats ]]; then
+    echo "# Advent Day Summary"
+    echo
+    echo "- Total players logged: $total_players"
+    echo
+    echo "## Per-day counts"
+    echo
+    echo "| Day | Claimed | Not claimed |"
+    echo "| --- | ------- | ----------- |"
+    for (( d=1; d<=LASTDAY; d++ )); do
+      echo "| $d | ${day_counts[d]} | $((total_players - day_counts[d])) |"
     done
+    echo
+    echo "## Players who completed or almost completed"
+    echo
   fi
 
+  # Bash 3.2 with set -u needs the + guard when a group has no players.
+  print_group "$mode" "$LASTDAY" "$total_players" ${full_names[@]+"${full_names[@]}"}
   echo
-  echo "Players who have claimed almost all calendar days:"
-  echo "$MISSED1DAYS days: (${missed1_count})"
-  if (( missed1_count == 0 )); then
-    echo "(none)"
-  else
-    local missed1
-    for missed1 in "${near1[@]}"; do
-      echo "$missed1"
-    done
+  if [[ "$mode" != stats ]]; then
+    echo "Players who have claimed almost all calendar days:"
+  fi
+  print_group "$mode" "$MISSED1DAYS" "$total_players" ${near1[@]+"${near1[@]}"}
+  if (( MISSED2DAYS >= 0 )); then
+    echo
+    print_group "$mode" "$MISSED2DAYS" "$total_players" ${near2[@]+"${near2[@]}"}
   fi
 
-echo
-echo "$MISSED2DAYS days: (${missed2_count})"
-if (( missed2_count == 0 )); then
-  echo "(none)"
-else
-  local missed2
-  for missed2 in "${near2[@]}"; do
-    echo "$missed2"
-  done
-fi
-}
-
-
-# --- shared: per-day lists for "complete" ---------------------------------
-
-declare -a DAY_COUNTS
-declare -a DAY_NAMES
-
-compute_day_lists() {
-  local show_uuid="$1"
-  local d
-
-  for (( d=1; d<= LASTDAY; d++ )); do
-    DAY_COUNTS[$d]=0
-    DAY_NAMES[$d]=""
-  done
-
-  while IFS=$'\t' read -r uuid name claimed; do
-    [[ -z "${claimed:-}" ]] && continue
-
-    local label="$name"
-    if (( show_uuid )); then
-      label="${name} (${uuid})"
-    fi
-
-    local days
-    days=$(jq -r 'to_entries
-      | map(select(.value==true) | .key | tonumber)
-      | sort
-      | .[]?' <<<"$claimed" 2>/dev/null || echo "")
-
-    for d in $days; do
-      if [[ "$d" =~ ^[0-9]+$ ]] && (( d >= 1 && d <= $LASTDAY )); then
-        DAY_COUNTS[$d]=$(( ${DAY_COUNTS[$d]} + 1 ))
-        if [[ -z "${DAY_NAMES[$d]}" ]]; then
-          DAY_NAMES[$d]="$label"
-        else
-          DAY_NAMES[$d]="${DAY_NAMES[$d]}, $label"
-        fi
-      fi
-    done
-  done < <(sqlite3 -separator $'\t' "$DB" "SELECT uuid,name,claimedGifts FROM players;")
-}
-
-show_complete() {
-  local show_uuid="$1"
-
-  # First the same summary as "all"
-  show_all "$show_uuid"
+  [[ "$mode" == all ]] && return 0
   echo
-  echo "Per-day players:"
+  if [[ "$mode" == stats ]]; then
+    echo "## Per-day player lists"
+  else
+    echo "Per-day players:"
+  fi
   echo
-
-  compute_day_lists "$show_uuid"
-
-  local d
   for (( d=1; d<=LASTDAY; d++ )); do
-    local count="${DAY_COUNTS[$d]}"
-    local names="${DAY_NAMES[$d]}"
-    echo "Day ${d} (${count} players),"
-    if [[ -z "$names" ]]; then
-      echo "(none)"
+    if [[ "$mode" == stats ]]; then
+      echo "### Day $d (${day_counts[d]} players)"
+      echo "- ${day_names[d]:-(none)}"
     else
-      echo "$names"
+      echo "Day $d (${day_counts[d]} players),"
+      echo "${day_names[d]:-(none)}"
     fi
     echo
   done
-}
 
-# --- mode: stats (Markdown overview, now includes allnames-style) --------
-
-show_stats_markdown() {
-  local total_players
-  total_players=$(sqlite3 "$DB" "SELECT COUNT(*) FROM players;")
-
-  local -a claimed_counts
-  local -a names_by_day
-  local -a all_lines=()  # for allnames-style sorting
-  local d
-  for (( d=1; d<=LASTDAY; d++ )); do
-    claimed_counts[$d]=0
-    names_by_day[$d]=""
-  done
-
-  local full_count=0 missed1_count=0 missed2_count=0
-  local -a full_names=() near1=() near2=()
-
-  while IFS=$'\t' read -r uuid name claimed; do
-    [[ -z "${claimed:-}" ]] && continue
-
-    local claimed_count
-    claimed_count=$(count_claimed "$claimed")
-
-    # For All/-1/-2 groups
-    case "$claimed_count" in
-      $LASTDAY)
-        ((full_count++))
-        full_names+=("$name")
-        ;;
-      $MISSED1DAYS)
-        ((missed1_count++))
-        near1+=("$name")
-        ;;
-      $MISSED2DAYS)
-        ((missed2_count++))
-        near2+=("$name")
-        ;;
-    esac
-
-    # For per-day stats
-    local days
-    days=$(jq -r 'to_entries
-      | map(select(.value==true) | .key | tonumber)
-      | sort
-      | .[]?' <<<"$claimed" 2>/dev/null || echo "")
-
-    for d in $days; do
-      if [[ "$d" =~ ^[0-9]+$ ]] && (( d >= 1 && d <= LASTDAY )); then
-        claimed_counts[$d]=$(( ${claimed_counts[$d]} + 1 ))
-        if [[ -z "${names_by_day[$d]}" ]]; then
-          names_by_day[$d]="$name"
-        else
-          names_by_day[$d]="${names_by_day[$d]}, $name"
-        fi
-      fi
-    done
-
-    # For allnames-style summary
-    all_lines+=("${claimed_count}"$'\t'"${name}")
-  done < <(sqlite3 -separator $'\t' -noheader "$DB" "SELECT uuid,name,claimedGifts FROM players;")
-  echo "# Advent Day Summary"
-  echo
-  echo "- Total players logged: ${total_players}"
-  echo
-  echo "## Per-day counts"
-  echo
-  echo "| Day | Claimed | Not claimed |"
-  echo "| --- | ------- | ----------- |"
-
-  for (( d=1; d<=LASTDAY; d++ )); do
-    local claimed="${claimed_counts[$d]:-0}"
-    local not_claimed=$(( total_players - claimed ))
-    echo "| ${d} | ${claimed} | ${not_claimed} |"
-  done
-
-  echo
-  echo "## Players who completed or almost completed"
-  echo
-
-  echo "### $LASTDAY days (all)"
-  echo
-  if (( full_count == 0 )); then
-    echo "- (none)"
-  else
-    local p
-    for p in "${full_names[@]}"; do
-      echo "- ${p}"
-    done
-  fi
-
-  echo
-  echo "### $MISSED1DAYS days"
-  echo
-  if (( missed1_count == 0 )); then
-    echo "- (none)"
-  else
-    local pm1
-    for pm1 in "${near1[@]}"; do
-      echo "- ${pm1}"
-    done
-  fi
-
-  echo
-  echo "### $MISSED2DAYS days"
-  echo
-  if (( missed2_count == 0 )); then
-    echo "- (none)"
-  else
-    local pm2
-    for pm2 in "${near2[@]}"; do
-      echo "- ${pm2}"
-    done
-  fi
-
-  echo
-  echo "## Per-day player lists"
-  echo
-
-  for (( d=1; d<=LASTDAY; d++ )); do
-    local claimed="${claimed_counts[$d]:-0}"
-    local names="${names_by_day[$d]}"
-    echo "### Day ${d} (${claimed} players)"
-    if [[ -z "$names" ]]; then
+  if [[ "$mode" == stats ]]; then
+    echo
+    echo "## All players by days claimed (most to least)"
+    echo
+    if (( ${#all_lines[@]} == 0 )); then
       echo "- (none)"
     else
-      echo "- ${names}"
+      print_rankings "- " "${all_lines[@]}"
     fi
-    echo
-  done
-
-  echo
-  echo "## All players by days claimed (most to least)"
-  echo
-
-  if ((${#all_lines[@]} == 0)); then
-    echo "- (none)"
-  else
-    local IFS=$'\n'
-    local sorted=($(printf '%s\n' "${all_lines[@]}" | sort -rn -k1,1))
-    unset IFS
-
-    local entry count label
-    for entry in "${sorted[@]}"; do
-      count=${entry%%$'\t'*}
-      label=${entry#*$'\t'}
-      echo "- ${label}: ${count}"
-    done
   fi
 }
 
@@ -528,7 +369,8 @@ show_allnames() {
 
     local claimed_count=0
     if [[ -n "${claimed:-}" ]]; then
-      claimed_count=$(count_claimed "$claimed")
+      read_claims "$claimed"
+      claimed_count=${#CLAIMED_DAYS[@]}
     fi
 
     # apply min filter
@@ -558,16 +400,7 @@ show_allnames() {
     return
   fi
 
-  local IFS=$'\n'
-  local sorted=($(printf '%s\n' "${lines[@]}" | sort -rn -k1,1))
-  unset IFS
-
-  local entry count label
-  for entry in "${sorted[@]}"; do
-    count=${entry%%$'\t'*}
-    label=${entry#*$'\t'}
-    echo "${label}: ${count}"
-  done
+  print_rankings "" "${lines[@]}"
 }
 
 # --- main -----------------------------------------------------------------
@@ -582,7 +415,7 @@ ARG="$1"
 
 # Integer day?
 if [[ "$ARG" =~ ^[0-9]+$ ]]; then
-  DAY=$ARG
+  DAY=$((10#$ARG))
   if (( DAY < 1 || DAY > LASTDAY )); then
     echo "Error: day must be between 1 and $LASTDAY." >&2
     exit 1
@@ -595,23 +428,13 @@ if [[ "$ARG" =~ ^[0-9]+$ ]]; then
   exit 0
 fi
 
-# "all" summary?
-if [[ "$ARG" == "all" ]]; then
+# Summary, optionally with per-day lists.
+if [[ "$ARG" == "all" || "$ARG" == "complete" ]]; then
   UUID_MODE=0
   if [[ "${2-}" == "--uuid" ]]; then
     UUID_MODE=1
   fi
-  show_all "$UUID_MODE"
-  exit 0
-fi
-
-# "complete" (all + full per-day list)
-if [[ "$ARG" == "complete" ]]; then
-  UUID_MODE=0
-  if [[ "${2-}" == "--uuid" ]]; then
-    UUID_MODE=1
-  fi
-  show_complete "$UUID_MODE"
+  show_report "$ARG" "$UUID_MODE"
   exit 0
 fi
 
@@ -625,7 +448,7 @@ if [[ "$ARG" == "allnames" ]]; then
 
   if [[ -n "$second" ]]; then
     if [[ "$second" =~ ^[0-9]+$ ]]; then
-      local_min="$second"
+      local_min=$((10#$second))
       if [[ "$third" == "--uuid" ]]; then
         local_uuid=1
       fi
@@ -640,7 +463,7 @@ fi
 
 # "stats" markdown overview
 if [[ "$ARG" == "stats" ]]; then
-  show_stats_markdown
+  show_report stats 0
   exit 0
 fi
 

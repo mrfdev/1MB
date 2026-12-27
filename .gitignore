@@ -1,3 +1,43 @@
 # Specify filepatterns you want git to ignore.
 .DS_Store
 database.db
+
+# Local server secrets, databases, logs and player records
+.env
+.env.*
+!.env.example
+*.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sql
+*.sql.gz
+*.log
+*.log.*
+usercache.json
+whitelist.json
+ops.json
+banned-ips.json
+banned-players.json
+uuid_cache.json
+**/[Pp]layer[Dd]ata/*.yml
+**/[Pp]layer[Dd]ata/*.json
+**/[Pp]layer[Dd]ata/*.dat*
+**/stats/????????-????-????-????-????????????.json
+**/advancements/????????-????-????-????-????????????.json
+level.dat_old
+session.lock
+/Resources/coreprotect-full-summary.md
+blacklist_ips.txt
+blacklist_users.txt
+blacklist_uuids.txt
+
+# Generated plugin saves and player exports
+/Resources/BentoBox/**/????????-????-????-????-????????????.json
+/Resources/Jobs/[Bb]lock[Oo]wner[Ss]hips.yml*
+/Resources/mcMMO/flatfile/parties.yml*
+/Resources/mcMMO/flatfile/mcmmo.users*
+/Resources/PyroFishingPro/**/codexdata.yml*
+/Resources/PyroFishingPro/**/totemdata.yml*

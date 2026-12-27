@@ -16,7 +16,7 @@
 
 ## Notes ##
 ## > The console command synopsis is: /<gametype>admin challenges complete <uuid> <challenge-id>
-## > For example: `oneblockadmin challenges complete 631e3896-da2a-4077-974b-d047859d76bc pumpkinfarm` (tested in console, works)
+## > For example: `oneblockadmin challenges complete <uuid> pumpkinfarm` (tested in console, works)
 ## > Since I made this for my server, instead of /caveadmin we use /admincave, so i've now changed the script.
 
 ### CONFIGURATION
@@ -28,7 +28,7 @@
 
 # Set the Minecraft UUID of the player you're processing here. 
 # The directory this script runs in must have that <uuid>.json file.
-uuid="631e3896-da2a-4077-974b-d047859d76bc"
+uuid=""
 
 # tmux "session" name, by default this is mcserver in my 1MB-start.sh script
 # To get a list of all active tmux sessions, type: tmux list-sessions

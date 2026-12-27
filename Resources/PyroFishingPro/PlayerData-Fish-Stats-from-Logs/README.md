@@ -71,6 +71,12 @@ This script works with either format and gives you a complete overview of player
 
 ## How to Use
 
+Keep server logs and generated reports private. To try the parser with fictional data, run this from the script directory.
+
+```bash
+printf '%s\n' './2025-01-01-1.log.gz:[12:00:00] [Server thread/INFO]: 1MB /fish » ExamplePlayer has just caught a Mythical Example Fish!' | python3 mythical_stats.py --tier ALL --no-file
+```
+
 ### 1. Export catch events from your logs
 
 From your server's `logs/` directory, if you want **all tiers** in one file:
